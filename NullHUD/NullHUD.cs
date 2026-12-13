@@ -1555,6 +1555,8 @@ namespace NullHUD
             if (m == "gaming") return ScreenMode.Gaming;
             if (m == "wallpaper") return ScreenMode.PureWallpaper;
             if (m == "clock") return ScreenMode.ClockOnly;
+            // Split Mode Auto: Clock & Weather when idle (Lovingcool already shows Core Vitals)
+            if (autoBase == ScreenMode.Dashboard) return ScreenMode.ClockOnly;
             return autoBase;
         }
 
@@ -2469,7 +2471,7 @@ namespace NullHUD
             lblSplitTrofeoMode = AddLabel(cardMode, "Thermalright (Wide)", 9f, FontStyle.Regular, DimText, 12, 68, 124, 22);
             cmbSplitTrofeoMode = MakeCombo(new object[]
             {
-                "Auto Split (Dash / Music / FPS)",
+                "Auto Split (Clock / Music / FPS)",
                 "System Dashboard",
                 "Music + Visualizer",
                 "Gaming FPS + Graph",

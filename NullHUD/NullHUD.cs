@@ -1908,7 +1908,7 @@ namespace NullHUD
                             {
                                 if (audio.PeakLevel > 0.001f) lastAudioActive = now;
                                 bool soundActive = audio.PeakLevel > 0.001f || (now - lastAudioActive).TotalSeconds < 0.8;
-                                isMusic = soundActive && (media.IsPlaying || !string.IsNullOrWhiteSpace(media.Title));
+                                isMusic = soundActive && media.IsPlaying && media.IsMusicSource && !string.IsNullOrWhiteSpace(media.Title);
                             }
 
                             ScreenMode autoBaseMode = ScreenMode.Dashboard;
@@ -5050,6 +5050,7 @@ namespace NullHUD
         public string Artist = "";
         public string Album = "";
         public bool IsPlaying;
+        public bool IsMusicSource;
         public TimeSpan Position = TimeSpan.Zero;
         public TimeSpan Duration = TimeSpan.Zero;
         public Bitmap CoverArt;
@@ -5230,6 +5231,111 @@ namespace NullHUD
             }
         }
 
+        static bool HasOpenBrowserWindowTitle(string keyword)
+        {
+            try
+            {
+                foreach (Process p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        string pn = (p.ProcessName ?? "").ToLowerInvariant();
+                        if (pn == "brave" || pn == "chrome" || pn == "msedge" || pn == "firefox" || pn == "opera" || pn == "vivaldi")
+                        {
+                            string wt = p.MainWindowTitle ?? "";
+                            if (wt.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        static bool ClassifyIsMusicSource(string appId, string title, string artist, string album, Windows.Media.MediaPlaybackType? playbackType)
+        {
+            string app = (appId ?? "").ToLowerInvariant();
+            string t = (title ?? "").ToLowerInvariant();
+            string a = (artist ?? "").ToLowerInvariant();
+            string al = (album ?? "").ToLowerInvariant();
+            string combined = t + " " + a + " " + al;
+
+            // 1. Dedicated music player apps => always music
+            string[] musicApps = {
+                "spotify", "applemusic", "musicbee", "foobar2000", "tidal", "ytmdesktop",
+                "youtubemusic", "youtube music", "aimp", "itunes", "deezer", "qobuz",
+                "soundcloud", "amazonmusic", "cider", "pear-desktop", "th-ch", "zunemusic", "nullbeat"
+            };
+            for (int i = 0; i < musicApps.Length; i++)
+                if (app.Contains(musicApps[i])) return true;
+
+            // 2. Hard-reject social / short-form / video streaming keywords
+            string[] nonMusicKeywords = {
+                "tiktok", "#fyp", "#foryou", "#shorts", "reels", "instagram", "facebook",
+                "twitch", "netflix", "disney+", "crunchyroll", "prime video", "bilibili",
+                "reddit", "x.com", "twitter"
+            };
+            for (int i = 0; i < nonMusicKeywords.Length; i++)
+                if (combined.Contains(nonMusicKeywords[i])) return false;
+
+            // 3. Dedicated video players => only music if explicitly flagged as Music
+            string[] videoApps = { "vlc", "mpv", "mpc-hc", "mpc-be", "potplayer", "video.ui", "stremio", "netflix", "plex", "jellyfin" };
+            for (int i = 0; i < videoApps.Length; i++)
+                if (app.Contains(videoApps[i]))
+                    return playbackType.HasValue && playbackType.Value == Windows.Media.MediaPlaybackType.Music;
+
+            // 4. Web browsers (Chrome / Edge / Brave / Firefox / Opera / Vivaldi)
+            bool isBrowser = app.Contains("chrome") || app.Contains("msedge") || app.Contains("edge") ||
+                             app.Contains("brave") || app.Contains("firefox") || app.Contains("opera") ||
+                             app.Contains("vivaldi") || app.Contains("arc");
+            if (isBrowser)
+            {
+                // YouTube Music, Spotify Web, Apple Music Web, SoundCloud, Bandcamp populate AlbumTitle
+                if (!string.IsNullOrWhiteSpace(album)) return true;
+
+                // Reject obvious non-music YouTube videos (gameplay, vlogs, tutorials, podcasts, etc.)
+                string[] nonMusicVideoHints = {
+                    "gameplay", "walkthrough", "playthrough", "tutorial", "how to ", "podcast",
+                    "vlog", "review", "unboxing", "reaction", "reacts to", "episode ", "ep.",
+                    "highlights", "trailer", "guide", "explained", "tier list", "interview",
+                    "challenge", "prank", "documentary", "stream", "full match", "patch notes"
+                };
+                for (int i = 0; i < nonMusicVideoHints.Length; i++)
+                    if (combined.Contains(nonMusicVideoHints[i])) return false;
+
+                // Video-backed songs on YouTube Music or music videos on regular YouTube:
+                // Pattern "Artist - Song Title"
+                if (!string.IsNullOrWhiteSpace(a) && a.Length >= 2 &&
+                    (t.StartsWith(a + " - ") || t.StartsWith(a + " – ") || t.StartsWith(a + " — ") || t.StartsWith(a + " | ")))
+                    return true;
+
+                string[] musicHints = {
+                    " - topic", "vevo", "official music video", "official video", "music video",
+                    "official audio", "official lyric", "official mv", "official m/v",
+                    "(mv)", "[mv]", " mv", "m/v", "(audio)", "[audio]", "(lyrics)", "[lyrics]",
+                    "lyric video", "soundtrack", " ost", "ost ", "feat.", "ft.", "prod.",
+                    "acoustic", "remix", "cover", "instrumental", "karaoke", "visualizer",
+                    "lofi", "lo-fi", "slowed", "reverb", "sped up", "nightcore", "unplugged",
+                    "live session", "mashup", "freestyle", "cypher", "bgm", "amv",
+                    "music.youtube", "spotify", "soundcloud"
+                };
+                for (int i = 0; i < musicHints.Length; i++)
+                    if (combined.Contains(musicHints[i])) return true;
+
+                // If the user has YouTube Music open in their browser and it isn't a non-music video
+                if (HasOpenBrowserWindowTitle("YouTube Music")) return true;
+
+                return false;
+            }
+
+            // 5. Any other app: allow if it declares Music or provides Album metadata
+            if (playbackType.HasValue && playbackType.Value == Windows.Media.MediaPlaybackType.Music) return true;
+            if (!string.IsNullOrWhiteSpace(album)) return true;
+            return false;
+        }
+
         public void Update()
         {
             try
@@ -5243,6 +5349,7 @@ namespace NullHUD
                 if (session == null)
                 {
                     IsPlaying = false;
+                    IsMusicSource = false;
                     return;
                 }
 
@@ -5273,6 +5380,9 @@ namespace NullHUD
                     Album = props.AlbumTitle ?? "";
                     string appId = "";
                     try { appId = session.SourceAppUserModelId ?? ""; } catch { }
+                    Windows.Media.MediaPlaybackType? pbType = null;
+                    try { if (info != null) pbType = info.PlaybackType; } catch { }
+                    IsMusicSource = !string.IsNullOrEmpty(Title) && ClassifyIsMusicSource(appId, Title, Artist, Album, pbType);
 
                     if (string.IsNullOrEmpty(Title))
                     {
@@ -5400,18 +5510,65 @@ namespace NullHUD
 
         static Bitmap CreateCroppedSquareCover(Bitmap src, int size)
         {
+            int w = src.Width, h = src.Height;
+            int top = 0, bottom = h - 1, left = 0, right = w - 1;
+            int maxTrimY = (int)(h * 0.28);
+            int maxTrimX = (int)(w * 0.28);
+
+            // Auto-trim baked-in black letterbox/pillarbox bars (e.g. YouTube 4:3/16:9 thumbnails)
+            try
+            {
+                while (top < maxTrimY && IsDarkRow(src, top, left, right)) top++;
+                while (bottom > h - 1 - maxTrimY && IsDarkRow(src, bottom, left, right)) bottom--;
+                while (left < maxTrimX && IsDarkCol(src, left, top, bottom)) left++;
+                while (right > w - 1 - maxTrimX && IsDarkCol(src, right, top, bottom)) right--;
+            }
+            catch { top = 0; bottom = h - 1; left = 0; right = w - 1; }
+
+            int cw = Math.Max(1, right - left + 1);
+            int ch = Math.Max(1, bottom - top + 1);
+            if (cw < w / 3 || ch < h / 3) { left = 0; top = 0; cw = w; ch = h; }
+
+            // True 1:1 center-crop (never stretches or squeezes)
+            int side = Math.Min(cw, ch);
+            int sx = left + (cw - side) / 2;
+            int sy = top + (ch - side) / 2;
+
             var dst = new Bitmap(size, size, PixelFormat.Format24bppRgb);
             using (var g = Graphics.FromImage(dst))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.SmoothingMode = SmoothingMode.HighQuality;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                int side = Math.Min(src.Width, src.Height);
-                int sx = (src.Width - side) / 2;
-                int sy = (src.Height - side) / 2;
                 g.DrawImage(src, new Rectangle(0, 0, size, size), new Rectangle(sx, sy, side, side), GraphicsUnit.Pixel);
             }
             return dst;
+        }
+
+        static bool IsDarkRow(Bitmap bmp, int y, int x0, int x1)
+        {
+            int step = Math.Max(1, (x1 - x0) / 16);
+            int sum = 0, cnt = 0;
+            for (int x = x0; x <= x1; x += step)
+            {
+                Color c = bmp.GetPixel(x, y);
+                sum += (c.R + c.G + c.B) / 3;
+                cnt++;
+            }
+            return cnt > 0 && (sum / cnt) < 12;
+        }
+
+        static bool IsDarkCol(Bitmap bmp, int x, int y0, int y1)
+        {
+            int step = Math.Max(1, (y1 - y0) / 16);
+            int sum = 0, cnt = 0;
+            for (int y = y0; y <= y1; y += step)
+            {
+                Color c = bmp.GetPixel(x, y);
+                sum += (c.R + c.G + c.B) / 3;
+                cnt++;
+            }
+            return cnt > 0 && (sum / cnt) < 12;
         }
 
         static Bitmap CreateBlurredCyanBackdrop(Bitmap src, int w, int h)

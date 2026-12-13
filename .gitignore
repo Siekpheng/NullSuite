@@ -11,12 +11,15 @@ profiles/wallpaper.profile
 layouts/unicode_music_*.png
 layouts/unicode-music.layout
 
-# Local user configs
+# Local user configs & personal media wallpapers
+nullbeat.conf
+nullhud.conf
 kurobeat.conf
 kurohud.conf
 lovingcool.conf
 trofeo.conf
 *.bak
+NullHUD/wallpapers/*
 
 # Temporary preview images
 preview_*.png

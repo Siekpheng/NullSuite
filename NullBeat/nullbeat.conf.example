@@ -1,4 +1,4 @@
-# KuroBeat Configuration
+# NullBeat Configuration
 style = bars          # bars | mirror | radial
 background = matrix   # matrix | blur | black
 theme = cyan          # cyan | adaptive | green | violet
@@ -6,7 +6,7 @@ borderless = false
 always_on_top = false
 fullscreen = false
 show_track_info = true
-remote_server = true  # Built into KuroBeat (no separate exe needed)
+remote_server = true  # Built into NullBeat (no separate exe needed)
 remote_port = 8765
 win_w = 1280
 win_h = 720

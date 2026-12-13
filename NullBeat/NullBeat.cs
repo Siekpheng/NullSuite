@@ -22,7 +22,7 @@ using Windows.Storage.Streams;
 using Point = System.Drawing.Point;
 using Size = System.Drawing.Size;
 
-namespace KuroBeat
+namespace NullBeat
 {
     enum VisStyle { CyberBars = 0, MirrorWave = 1, RadialRing = 2 }
     enum BgStyle { MatrixAndBlur = 0, BlurredCover = 1, PureBlack = 2 }
@@ -103,7 +103,7 @@ namespace KuroBeat
                 string bg = Background == BgStyle.BlurredCover ? "blur" : (Background == BgStyle.PureBlack ? "black" : "matrix");
                 string th = Theme == ThemePreset.AdaptiveCover ? "adaptive" : (Theme == ThemePreset.MatrixGreen ? "green" : (Theme == ThemePreset.NeonViolet ? "violet" : "cyan"));
                 var sb = new StringBuilder();
-                sb.AppendLine("# KuroBeat Configuration");
+                sb.AppendLine("# NullBeat Configuration");
                 sb.AppendLine("style = " + st);
                 sb.AppendLine("background = " + bg);
                 sb.AppendLine("theme = " + th);
@@ -142,7 +142,7 @@ namespace KuroBeat
                 else if (a == "--style" && i + 1 < args.Length) previewStyle = args[++i].ToLowerInvariant();
             }
 
-            string confPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "kurobeat.conf");
+            string confPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "nullbeat.conf");
             VisConfig cfg = VisConfig.Load(confPath);
 
             if (previewPng != null)
@@ -458,7 +458,7 @@ namespace KuroBeat
         {
             if (thread != null) return;
             stopping = false;
-            thread = new Thread(Run) { IsBackground = true, Name = "KuroMdnsResponder" };
+            thread = new Thread(Run) { IsBackground = true, Name = "NullMdnsResponder" };
             thread.Start();
         }
 
@@ -626,7 +626,7 @@ namespace KuroBeat
         string lastError = "";
 
         public string ConnectUrl { get { return "http://127.0.0.1:" + port + "/connect"; } }
-        public string PhoneUrl { get { return "http://kurobeat.local:" + port; } }
+        public string PhoneUrl { get { return "http://nullbeat.local:" + port; } }
         public bool IsRunning
         {
             get
@@ -661,7 +661,7 @@ namespace KuroBeat
             {
                 Path.Combine(baseDir, "web"),
                 Path.Combine(parentDir, "web"),
-                Path.Combine(docs, @"KuroBeat\web"),
+                Path.Combine(docs, @"NullBeat\web"),
                 Path.Combine(docs, @"ytm-remote\web")
             };
             foreach (string c in candidates)
@@ -770,13 +770,13 @@ namespace KuroBeat
                 runningExternal = false;
                 lastError = "";
 
-                mdns = new MdnsResponder("kurobeat.local", GetLanIps);
+                mdns = new MdnsResponder("nullbeat.local", GetLanIps);
                 mdns.Start();
 
-                volThread = new Thread(VolumeMonitorLoop) { IsBackground = true, Name = "KuroRemoteVolMon" };
+                volThread = new Thread(VolumeMonitorLoop) { IsBackground = true, Name = "NullRemoteVolMon" };
                 volThread.Start();
 
-                acceptThread = new Thread(AcceptLoop) { IsBackground = true, Name = "KuroRemoteHttp" };
+                acceptThread = new Thread(AcceptLoop) { IsBackground = true, Name = "NullRemoteHttp" };
                 acceptThread.Start();
             }
         }
@@ -1352,7 +1352,7 @@ namespace KuroBeat
         public VisualizerForm(VisConfig cfg)
         {
             this.cfg = cfg;
-            Text = "KuroBeat";
+            Text = "NullBeat";
             BackColor = Color.Black;
             MinimumSize = new Size(480, 300);
             KeyPreview = true;
@@ -1385,7 +1385,7 @@ namespace KuroBeat
             tray = new NotifyIcon
             {
                 Icon = appIcon,
-                Text = "KuroBeat",
+                Text = "NullBeat",
                 ContextMenuStrip = ctxMenu,
                 Visible = true
             };
@@ -1491,7 +1491,7 @@ namespace KuroBeat
             var remoteStatus = new ToolStripMenuItem("Status: Starting...") { Enabled = false };
             var remoteQr = new ToolStripMenuItem("Open Phone QR / Connect Page (R)", null, (s, e) => remoteBridge.OpenConnectPage());
             var remoteCopy = new ToolStripMenuItem("Copy Phone URL", null, (s, e) => remoteBridge.CopyPhoneUrl());
-            var remoteAuto = new ToolStripMenuItem("Auto-Start Phone Remote With KuroBeat", null, (s, e) =>
+            var remoteAuto = new ToolStripMenuItem("Auto-Start Phone Remote With NullBeat", null, (s, e) =>
             {
                 cfg.RemoteServer = !cfg.RemoteServer;
                 cfg.Save();

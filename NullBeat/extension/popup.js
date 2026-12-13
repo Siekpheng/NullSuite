@@ -24,7 +24,7 @@ async function checkStatus() {
   } catch (_) {
     dot.classList.remove("ok");
     statusText.textContent = "PC server not running";
-    trackEl.textContent = "Open KuroBeat to start the server";
+    trackEl.textContent = "Open NullBeat to start the server";
   }
 }
 

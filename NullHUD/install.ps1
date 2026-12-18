@@ -15,6 +15,21 @@ function Test-IsAdmin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Stop-NullHudGraceful {
+    param([string]$WorkDir)
+    $running = Get-Process -Name 'NullHUD' -ErrorAction SilentlyContinue
+    if ($running) {
+        $stopFile = Join-Path $WorkDir 'nullhud.stop'
+        try { New-Item -ItemType File -Path $stopFile -Force | Out-Null } catch {}
+        for ($i = 0; $i -lt 16; $i++) {
+            if (-not (Get-Process -Name 'NullHUD' -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    Get-Process -Name 'NullHUD', 'KuroHUD' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 400
+}
+
 function Register-NullHudTask {
     param([string]$TargetExe, [string]$WorkDir)
     $taskName = 'NullHUD'
@@ -36,8 +51,7 @@ function Register-NullHudTask {
         -Description 'Starts native NullHUD.exe elevated at logon (Thermalright Trofeo WinUSB + Lovingcool AIO Serial).' | Out-Null
     Write-Host "  - Autostart task '$taskName' -> $TargetExe (Elevated, at logon)" -ForegroundColor Green
 
-    Get-Process -Name 'NullHUD', 'KuroHUD' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 600
+    Stop-NullHudGraceful -WorkDir $WorkDir
     Start-ScheduledTask -TaskName $taskName
     Write-Host "  - Started native NullHUD from $TargetExe" -ForegroundColor Green
 }
@@ -51,8 +65,7 @@ if ($OnlyTask) {
 Write-Host "Installing native NullHUD from $dir ..." -ForegroundColor Cyan
 
 if (Test-IsAdmin) {
-    Get-Process -Name 'NullHUD', 'KuroHUD' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 600
+    Stop-NullHudGraceful -WorkDir $dir
 }
 
 & (Join-Path $dir 'build.ps1')

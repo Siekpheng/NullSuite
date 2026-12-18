@@ -39,6 +39,7 @@ namespace NullHUD
         public static string StatusPath { get { return Path.Combine(AppDir, "nullhud_status.txt"); } }
         public static string LogPath { get { return Path.Combine(AppDir, "nullhud.log"); } }
         public static string AmdBinPath { get { return Path.Combine(AppDir, "AMDFamily17.bin"); } }
+        public static string IntelBinPath { get { return Path.Combine(AppDir, "IntelMSR.bin"); } }
         public static string WallpapersDir { get { return Path.Combine(AppDir, "wallpapers"); } }
     }
 
@@ -989,11 +990,17 @@ namespace NullHUD
         public int TrofeoOpacity = 75;
         public string LovingWallpaper = "matrix";
         public int LovingOpacity = 75;
+        public string MusicWallpaper = "same"; // same | matrix | cybergrid | starfield | aurora | none | custom file (e.g. PNG)
+        public double RgbFanSpeed = 0.50;      // OpenRGB fans cycle speed (0.10 - 2.00)
+        public double RgbCableSpeed = 1.00;    // OpenRGB cable cover rain speed multiplier (0.25 - 2.50)
         public string ConfPath;
 
         public bool IsSplitMode { get { return string.Equals(DisplayLayout, "split", StringComparison.OrdinalIgnoreCase); } }
-        public string GetEffectiveWallpaper(bool isWide)
+        public string GetEffectiveWallpaper(bool isWide, bool isMusicMode = false)
         {
+            if (isMusicMode && !string.IsNullOrWhiteSpace(MusicWallpaper) &&
+                !MusicWallpaper.Equals("same", StringComparison.OrdinalIgnoreCase))
+                return MusicWallpaper;
             if (!IsSplitMode) return Wallpaper;
             return isWide ? TrofeoWallpaper : LovingWallpaper;
         }
@@ -1058,6 +1065,9 @@ namespace NullHUD
                     else if (k == "trofeo_opacity") { int op; if (int.TryParse(v, out op)) c.TrofeoOpacity = Math.Max(20, Math.Min(100, op)); }
                     else if (k == "loving_wallpaper") c.LovingWallpaper = string.IsNullOrWhiteSpace(v) ? "matrix" : v;
                     else if (k == "loving_opacity") { int op; if (int.TryParse(v, out op)) c.LovingOpacity = Math.Max(20, Math.Min(100, op)); }
+                    else if (k == "music_wallpaper") c.MusicWallpaper = string.IsNullOrWhiteSpace(v) ? "same" : v;
+                    else if (k == "rgb_fan_speed") { double sp; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out sp)) c.RgbFanSpeed = Math.Max(0.10, Math.Min(2.00, sp)); }
+                    else if (k == "rgb_cable_speed") { double sp; if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out sp)) c.RgbCableSpeed = Math.Max(0.25, Math.Min(2.50, sp)); }
                     else if (k == "color")
                     {
                         string hex = v.TrimStart('#');
@@ -1097,6 +1107,8 @@ namespace NullHUD
                 sb.AppendLine("openrgb_sync = " + (OpenRgbSync ? "true" : "false") + "       # Turn off OpenRGB LEDs on monitor/PC sleep & resume on wake");
                 sb.AppendLine("openrgb_profile = " + OpenRgbProfile + " # Active OpenRGB profile to restore on wake/boot");
                 sb.AppendLine("openrgb_off_profile = " + OpenRgbOffProfile + " # OpenRGB blackout profile for sleep");
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "rgb_fan_speed = {0:0.00}     # Fan RGB wave speed (0.10 - 2.00, default 0.50)", RgbFanSpeed));
+                sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "rgb_cable_speed = {0:0.00}   # Cable cover rain speed multiplier (0.25 - 2.50, default 1.00)", RgbCableSpeed));
                 sb.AppendLine("wallpaper = " + Wallpaper + "         # matrix | cybergrid | starfield | aurora | none | filename/path");
                 sb.AppendLine("wallpaper_opacity = " + WallpaperOpacity + "   # 20 - 100 (background opacity behind HUD cards)");
                 sb.AppendLine("display_layout = " + DisplayLayout + "  # duplicate | split");
@@ -1106,6 +1118,7 @@ namespace NullHUD
                 sb.AppendLine("trofeo_opacity = " + TrofeoOpacity + "      # Split: Thermalright opacity (20-100)");
                 sb.AppendLine("loving_wallpaper = " + LovingWallpaper + " # Split: Lovingcool wallpaper");
                 sb.AppendLine("loving_opacity = " + LovingOpacity + "      # Split: Lovingcool opacity (20-100)");
+                sb.AppendLine("music_wallpaper = " + MusicWallpaper + "   # Optional separate wallpaper for Music Mode (same = normal)");
                 sb.AppendLine();
                 sb.AppendLine("# --- Automatic Gaming Screen ---");
                 sb.AppendLine("gaming_screen = " + (GamingScreen ? "true" : "false") + "      # Auto-switch & lock Gaming Mode while a game is open");
@@ -1293,12 +1306,21 @@ namespace NullHUD
             trofeoWorker.SetApartmentState(ApartmentState.MTA);
             trofeoWorker.Start();
 
+            try { string sf = Path.Combine(AppPaths.AppDir, "nullhud.stop"); if (File.Exists(sf)) File.Delete(sf); } catch { }
             uiTimer = new System.Windows.Forms.Timer { Interval = 250 };
             uiTimer.Tick += (s, e) =>
             {
                 if (stopping) return;
                 try
                 {
+                    string stopFlag = Path.Combine(AppPaths.AppDir, "nullhud.stop");
+                    if (File.Exists(stopFlag))
+                    {
+                        try { File.Delete(stopFlag); } catch { }
+                        NullLog.Write("Graceful stop requested via nullhud.stop");
+                        ExitAll();
+                        return;
+                    }
                     if (showUiEvent.WaitOne(0)) ShowControlCenter();
                     string tip = IsEffectiveOff ? "NullHUD (Off)" : "NullHUD (" + cfg.Mode + ")";
                     if (tip.Length >= 63) tip = tip.Substring(0, 62);
@@ -1336,6 +1358,7 @@ namespace NullHUD
         {
             bool effOff = IsEffectiveOff;
             currentEffectiveOff = effOff;
+            OpenRgbPowerSync.SetSpeeds(cfg.RgbFanSpeed, cfg.RgbCableSpeed);
             OpenRgbPowerSync.RequestState(effOff, cfg.OpenRgbSync, cfg.OpenRgbProfile, cfg.OpenRgbOffProfile, NullLog.Write);
         }
 
@@ -1485,6 +1508,15 @@ namespace NullHUD
             cfg.Save();
             lastConfWrite = File.Exists(cfg.ConfPath) ? File.GetLastWriteTimeUtc(cfg.ConfPath) : DateTime.MinValue;
             wakeEvent.Set();
+        }
+
+        public void SetMusicWallpaper(string spec)
+        {
+            cfg.MusicWallpaper = string.IsNullOrWhiteSpace(spec) ? "same" : spec.Trim();
+            cfg.Save();
+            lastConfWrite = File.Exists(cfg.ConfPath) ? File.GetLastWriteTimeUtc(cfg.ConfPath) : DateTime.MinValue;
+            wakeEvent.Set();
+            trofeoWakeEvent.Set();
         }
 
         public void RequestReconnect()
@@ -1875,6 +1907,9 @@ namespace NullHUD
                                         cfg.TrofeoOpacity = reloaded.TrofeoOpacity;
                                         cfg.LovingWallpaper = reloaded.LovingWallpaper;
                                         cfg.LovingOpacity = reloaded.LovingOpacity;
+                                        cfg.MusicWallpaper = reloaded.MusicWallpaper;
+                                        cfg.RgbFanSpeed = reloaded.RgbFanSpeed;
+                                        cfg.RgbCableSpeed = reloaded.RgbCableSpeed;
                                         UpdateSleepState();
                                         trofeoWakeEvent.Set();
                                     }
@@ -2018,13 +2053,14 @@ namespace NullHUD
                                 try
                                 {
                                     string stText = string.Format(CultureInfo.InvariantCulture,
-                                        "updated={0}\nmode={1}\ntrofeo={2}\nlovingcool={3}\npawnio={4}\netw={5} (ev={6})\nopenrgb={7}\ngame={8}\ngame_pid={9}\ncpu_load={10:0.0}\ncpu_temp={11:0.0}\ncpu_power={12:0.0}\ncpu_ghz={13:0.00}\ngpu_name={14}\ngpu_load={15:0.0}\ngpu_temp={16:0.0}\ngpu_power={17:0.0}\nfps={18:0}\n",
+                                        "updated={0}\nmode={1}\ntrofeo={2}\nlovingcool={3}\npawnio={4}\netw={5} (ev={6}) [{19}]\nopenrgb={7}\ngame={8}\ngame_pid={9}\ncpu_load={10:0.0}\ncpu_temp={11:0.0}\ncpu_power={12:0.0}\ncpu_ghz={13:0.00}\ngpu_name={14}\ngpu_load={15:0.0}\ngpu_temp={16:0.0}\ngpu_power={17:0.0}\nfps={18:0}\n",
                                         DateTime.Now.ToString("s"), isOff ? "ScreenOff" : activeMode.ToString(),
                                         trofeoStatusText, lovingStatusText, sensors.PawnStatus, sensors.EtwStatus, sensors.EtwEventCount,
                                         OpenRgbPowerSync.LastStatus,
                                         sensors.GameTitle, sensors.ActiveGamePid,
                                         sensors.CpuLoad, sensors.CpuTemp, sensors.CpuPower, sensors.CpuGhz,
-                                        sensors.GpuName, sensors.GpuLoad, sensors.GpuTemp, sensors.GpuPower, sensors.GameFps);
+                                        sensors.GpuName, sensors.GpuLoad, sensors.GpuTemp, sensors.GpuPower, sensors.GameFps,
+                                        sensors.EtwDebug);
                                     File.WriteAllText(AppPaths.StatusPath, stText);
                                 }
                                 catch { }
@@ -2367,6 +2403,9 @@ namespace NullHUD
         readonly ComboBox cmbSplitLovingWp;
         readonly CyanSlider sldSplitLovingOp;
         readonly Label lblSplitLovingOpVal;
+        readonly Label lblMusicWp;
+        readonly ComboBox cmbMusicWp;
+        readonly List<string> musicWallpaperValues = new List<string>();
 
         readonly Button btnReconnect;
         readonly Button btnOpenDir;
@@ -2651,7 +2690,15 @@ namespace NullHUD
             sldSplitLovingOp.ValueChanged += (s, e) => { lblSplitLovingOpVal.Text = sldSplitLovingOp.Value + "%"; };
             sldSplitLovingOp.ValueCommitted += (s, e) => { if (!suppressEvents) app.SetLovingOpacity(sldSplitLovingOp.Value); };
 
-            cardWp.Controls.AddRange(new Control[] { cmbSplitTrofeoWp, sldSplitTrofeoOp, cmbSplitLovingWp, sldSplitLovingOp });
+            lblMusicWp = AddLabel(cardWp, "Music Bg", 9f, FontStyle.Regular, DimText, 12, 102, 86, 22);
+            cmbMusicWp = MakeCombo(new object[0]);
+            cmbMusicWp.SelectedIndexChanged += (s, e) =>
+            {
+                if (!suppressEvents && cmbMusicWp.SelectedIndex >= 0 && cmbMusicWp.SelectedIndex < musicWallpaperValues.Count)
+                    app.SetMusicWallpaper(musicWallpaperValues[cmbMusicWp.SelectedIndex]);
+            };
+
+            cardWp.Controls.AddRange(new Control[] { cmbSplitTrofeoWp, sldSplitTrofeoOp, cmbSplitLovingWp, sldSplitLovingOp, cmbMusicWp });
 
             PopulateWallpaperList();
 
@@ -2880,7 +2927,10 @@ namespace NullHUD
                         sldWpOpacity.Bounds = new Rectangle(98, 71, sliderW, 24);
                         lblWpOpacityVal.Bounds = new Rectangle(sldWpOpacity.Right + 4, 72, 44, 22);
                         lblWpHint.Bounds = new Rectangle(lblWpOpacityVal.Right + 10, 74, Math.Max(80, cw - 12 - (lblWpOpacityVal.Right + 10)), 20);
-                        wpH = 108;
+
+                        lblMusicWp.Bounds = new Rectangle(12, 107, 84, 22);
+                        cmbMusicWp.Bounds = new Rectangle(98, 105, Math.Max(160, cw - 110), 25);
+                        wpH = 142;
                     }
                     else
                     {
@@ -2894,8 +2944,10 @@ namespace NullHUD
                         lblWpOp.Bounds = new Rectangle(12, 105, 84, 22);
                         sldWpOpacity.Bounds = new Rectangle(98, 103, Math.Max(100, cw - 156), 24);
                         lblWpOpacityVal.Bounds = new Rectangle(sldWpOpacity.Right + 4, 104, 44, 22);
-                        lblWpHint.Bounds = new Rectangle(12, 134, innerW, 18);
-                        wpH = 160;
+                        lblMusicWp.Bounds = new Rectangle(12, 137, 84, 22);
+                        cmbMusicWp.Bounds = new Rectangle(98, 135, Math.Max(120, cw - 110), 25);
+                        lblWpHint.Bounds = new Rectangle(12, 168, innerW, 18);
+                        wpH = 194;
                     }
                 }
                 else
@@ -2917,11 +2969,14 @@ namespace NullHUD
                         sldSplitLovingOp.Bounds = new Rectangle(cmbSplitLovingWp.Right + 10, 69, sldW, 24);
                         lblSplitLovingOpVal.Bounds = new Rectangle(sldSplitLovingOp.Right + 4, 70, valW, 22);
 
-                        btnAddWp.Bounds = new Rectangle(12, 104, 108, 27);
-                        btnDefaultWp.Bounds = new Rectangle(btnAddWp.Right + 6, 104, 108, 27);
-                        btnWpFolder.Bounds = new Rectangle(btnDefaultWp.Right + 6, 104, 74, 27);
-                        lblWpHint.Bounds = new Rectangle(btnWpFolder.Right + 10, 108, Math.Max(60, cw - 12 - (btnWpFolder.Right + 10)), 20);
-                        wpH = 142;
+                        lblMusicWp.Bounds = new Rectangle(12, 107, lW, 22);
+                        cmbMusicWp.Bounds = new Rectangle(12 + lW, 105, Math.Max(160, cw - 12 - (12 + lW)), 25);
+
+                        btnAddWp.Bounds = new Rectangle(12, 140, 108, 27);
+                        btnDefaultWp.Bounds = new Rectangle(btnAddWp.Right + 6, 140, 108, 27);
+                        btnWpFolder.Bounds = new Rectangle(btnDefaultWp.Right + 6, 140, 74, 27);
+                        lblWpHint.Bounds = new Rectangle(btnWpFolder.Right + 10, 144, Math.Max(60, cw - 12 - (btnWpFolder.Right + 10)), 20);
+                        wpH = 178;
                     }
                     else
                     {
@@ -2935,12 +2990,15 @@ namespace NullHUD
                         sldSplitLovingOp.Bounds = new Rectangle(12 + lW, 127, Math.Max(100, innerW - lW - valW - 6), 24);
                         lblSplitLovingOpVal.Bounds = new Rectangle(sldSplitLovingOp.Right + 4, 128, valW, 22);
 
+                        lblMusicWp.Bounds = new Rectangle(12, 160, lW, 22);
+                        cmbMusicWp.Bounds = new Rectangle(12 + lW, 158, Math.Max(120, innerW - lW), 25);
+
                         int bw3 = (innerW - 12) / 3;
-                        btnAddWp.Bounds = new Rectangle(12, 158, bw3, 27);
-                        btnDefaultWp.Bounds = new Rectangle(12 + bw3 + 6, 158, bw3, 27);
-                        btnWpFolder.Bounds = new Rectangle(12 + (bw3 + 6) * 2, 158, innerW - (bw3 + 6) * 2, 27);
-                        lblWpHint.Bounds = new Rectangle(12, 190, innerW, 18);
-                        wpH = 214;
+                        btnAddWp.Bounds = new Rectangle(12, 192, bw3, 27);
+                        btnDefaultWp.Bounds = new Rectangle(12 + bw3 + 6, 192, bw3, 27);
+                        btnWpFolder.Bounds = new Rectangle(12 + (bw3 + 6) * 2, 192, innerW - (bw3 + 6) * 2, 27);
+                        lblWpHint.Bounds = new Rectangle(12, 224, innerW, 18);
+                        wpH = 248;
                     }
                 }
                 cardWp.Bounds = new Rectangle(pad, y, cw, wpH);
@@ -3070,6 +3128,12 @@ namespace NullHUD
                 SyncWallpaperCombo(cmbWallpaper, app.cfg.Wallpaper);
                 SyncWallpaperCombo(cmbSplitTrofeoWp, app.cfg.TrofeoWallpaper);
                 SyncWallpaperCombo(cmbSplitLovingWp, app.cfg.LovingWallpaper);
+                if (!cmbMusicWp.Focused)
+                {
+                    int mi = musicWallpaperValues.FindIndex(v => string.Equals(v, app.cfg.MusicWallpaper ?? "same", StringComparison.OrdinalIgnoreCase));
+                    if (mi < 0) mi = 0;
+                    if (cmbMusicWp.SelectedIndex != mi) cmbMusicWp.SelectedIndex = mi;
+                }
                 if (!sldWpOpacity.IsDragging && sldWpOpacity.Value != app.cfg.WallpaperOpacity)
                 {
                     sldWpOpacity.Value = Math.Max(20, Math.Min(100, app.cfg.WallpaperOpacity));
@@ -3108,9 +3172,14 @@ namespace NullHUD
             try
             {
                 wallpaperValues.Clear();
+                musicWallpaperValues.Clear();
                 cmbWallpaper.Items.Clear();
                 cmbSplitTrofeoWp.Items.Clear();
                 cmbSplitLovingWp.Items.Clear();
+                cmbMusicWp.Items.Clear();
+
+                musicWallpaperValues.Add("same");
+                cmbMusicWp.Items.Add("Same as Normal Wallpaper");
 
                 AddWpItem("matrix", "Matrix Rain (Default)");
                 AddWpItem("cybergrid", "Cyber Grid (Live)");
@@ -3144,6 +3213,9 @@ namespace NullHUD
                 SyncWallpaperCombo(cmbWallpaper, app.cfg.Wallpaper ?? "matrix");
                 SyncWallpaperCombo(cmbSplitTrofeoWp, app.cfg.TrofeoWallpaper ?? "matrix");
                 SyncWallpaperCombo(cmbSplitLovingWp, app.cfg.LovingWallpaper ?? "matrix");
+                int mi = musicWallpaperValues.FindIndex(v => string.Equals(v, app.cfg.MusicWallpaper ?? "same", StringComparison.OrdinalIgnoreCase));
+                if (mi >= 0) cmbMusicWp.SelectedIndex = mi;
+                else if (cmbMusicWp.Items.Count > 0) cmbMusicWp.SelectedIndex = 0;
             }
             finally { suppressEvents = prevSup; }
         }
@@ -3151,9 +3223,11 @@ namespace NullHUD
         void AddWpItem(string value, string label)
         {
             wallpaperValues.Add(value);
+            musicWallpaperValues.Add(value);
             cmbWallpaper.Items.Add(label);
             cmbSplitTrofeoWp.Items.Add(label);
             cmbSplitLovingWp.Items.Add(label);
+            cmbMusicWp.Items.Add(label);
         }
 
         void BrowseAndAddWallpaper()
@@ -3543,6 +3617,7 @@ namespace NullHUD
         public string Model { get; private set; }
         public string LastError { get; private set; }
         DateTime lastKeepAlive;
+        static DateTime lastUsbHealUtc = DateTime.MinValue;
         static ImageCodecInfo jpegCodec;
         int jpegQuality = 72;
 
@@ -3562,6 +3637,12 @@ namespace NullHUD
             Disconnect(false);
             string com = (string.IsNullOrEmpty(configPort) || configPort.Equals("auto", StringComparison.OrdinalIgnoreCase))
                 ? FindPort(null) : configPort;
+            if (string.IsNullOrEmpty(com))
+            {
+                if (TryAutoHealUsbDevice())
+                    com = (string.IsNullOrEmpty(configPort) || configPort.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                        ? FindPort(null) : configPort;
+            }
             if (string.IsNullOrEmpty(com))
             {
                 LastError = "Lovingcool screen not found";
@@ -3598,10 +3679,25 @@ namespace NullHUD
             Thread.Sleep(250);
             port.Write(new byte[] { 0xFF, 0xD9, 0xFF, 0xD9 }, 0, 4);
             port.Write(new byte[] { 0, 0, 0, 0 }, 0, 4);
+            try { SendCommand(0x21); } catch { }
             Thread.Sleep(150);
             port.DiscardInBuffer();
 
             string json = Query(0x06);
+            if (json == null)
+            {
+                // Firmware may have been mid-frame from an abrupt kill; let RX timeout expire then resync
+                Thread.Sleep(2000);
+                try
+                {
+                    port.Write(new byte[] { 0xFF, 0xD9, 0xFF, 0xD9 }, 0, 4);
+                    SendCommand(0x21);
+                    Thread.Sleep(150);
+                    port.DiscardInBuffer();
+                    json = Query(0x06);
+                }
+                catch { }
+            }
             if (json != null)
             {
                 Width = JsonInt(json, "width", 480);
@@ -3611,11 +3707,75 @@ namespace NullHUD
                 string verStr = JsonStr(json, "version") ?? "4.5";
                 double v;
                 if (double.TryParse(verStr, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) Version = v;
+                NullLog.Write(string.Format("Lovingcool {0} synced ({1}x{2} v{3} angle={4})", com, Width, Height, Version, Angle));
+            }
+            else
+            {
+                NullLog.Write("Lovingcool " + com + " opened (no 0x06 reply, forcing stream mode)");
             }
 
             SendCommand(0x11); // Enter live streaming mode
             lastKeepAlive = DateTime.UtcNow;
             return true;
+        }
+
+        static bool TryAutoHealUsbDevice()
+        {
+            if ((DateTime.UtcNow - lastUsbHealUtc).TotalSeconds < 20.0) return false;
+            lastUsbHealUtc = DateTime.UtcNow;
+            string instanceId = null;
+            try
+            {
+                using (RegistryKey usb = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
+                {
+                    if (usb != null)
+                    {
+                        foreach (string dev in usb.GetSubKeyNames())
+                        {
+                            if (!dev.StartsWith("VID_33C3", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (RegistryKey dk = usb.OpenSubKey(dev))
+                            {
+                                if (dk == null) continue;
+                                foreach (string inst in dk.GetSubKeyNames())
+                                {
+                                    instanceId = @"USB\" + dev + @"\" + inst;
+                                    break;
+                                }
+                            }
+                            if (instanceId != null) break;
+                        }
+                    }
+                }
+            }
+            catch { }
+            if (string.IsNullOrEmpty(instanceId)) return false;
+
+            try
+            {
+                NullLog.Write("Lovingcool USB auto-heal: restarting " + instanceId);
+                var psi = new ProcessStartInfo("pnputil.exe", "/restart-device \"" + instanceId + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null)
+                    {
+                        p.WaitForExit(8000);
+                        NullLog.Write("Lovingcool USB auto-heal exit=" + p.ExitCode);
+                    }
+                }
+                Thread.Sleep(1500);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                NullLog.Write("Lovingcool USB auto-heal failed: " + ex.Message);
+                return false;
+            }
         }
 
         public void SendFrame(Bitmap bmp, int rotate, bool fastMode = false)
@@ -3843,6 +4003,7 @@ namespace NullHUD
         public float GameFps;
         public string EtwStatus = "init";
         public long EtwEventCount { get { return etwFps != null ? etwFps.EventCount : 0L; } }
+        public string EtwDebug { get { return etwFps != null ? etwFps.LastDebug : ""; } }
         public int ActiveGamePid { get { return activeGamePid; } }
         public readonly object HistoryLock = new object();
         public readonly List<float> FpsHistory = new List<float>();
@@ -4112,6 +4273,8 @@ namespace NullHUD
         }
 
         IntPtr pawnHandle = IntPtr.Zero;
+        bool isIntelCpu;
+        int intelTjMax = 100;
         double energyUnitJoules;
         uint lastCpuEnergy;
         DateTime lastCpuEnergyTime = DateTime.MinValue;
@@ -4135,7 +4298,7 @@ namespace NullHUD
             "applicationframehost", "lockapp", "logonui", "consent", "screenclippinghost", "snippingtool",
             "textinputhost", "systemsettings", "widgets", "widgetservice", "gamebar", "gamebarftserver", "xboxgamebar",
             "taskmgr", "cmd", "powershell", "pwsh", "windowsterminal",
-            "chrome", "brave", "msedge", "msedgewebview2", "firefox", "opera", "vivaldi",
+            "chrome", "brave", "msedge", "msedgewebview2", "firefox", "opera", "vivaldi", "zen", "arc", "waterfox", "librewolf", "floorp", "thorium",
             "spotify", "discord", "telegram", "whatsapp", "line", "zoom", "slack", "teams", "ms-teams",
             "foobar2000", "musicbee", "vlc", "mpv", "potplayermini64", "mpc-hc64", "mpc-be64",
             "stremio", "netflix", "jellyfin", "plex", "photos", "microsoft.photos", "video.ui", "wmplayer",
@@ -4253,11 +4416,13 @@ namespace NullHUD
             }
             catch { CloseCpuFreqPdh(); }
 
-            // Initialize PawnIO for AMD Ryzen CPU Temp & Power
+            // Initialize PawnIO for Intel Core (IntelMSR.bin) or AMD Ryzen (AMDFamily17.bin) CPU Temp & Power
+            isIntelCpu = !string.IsNullOrEmpty(CpuName) && CpuName.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0;
             try
             {
-                string binPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AMDFamily17.bin");
-                if (!File.Exists(binPath)) binPath = AppPaths.AmdBinPath;
+                string modFile = isIntelCpu ? "IntelMSR.bin" : "AMDFamily17.bin";
+                string binPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, modFile);
+                if (!File.Exists(binPath)) binPath = isIntelCpu ? AppPaths.IntelBinPath : AppPaths.AmdBinPath;
                 if (File.Exists(binPath))
                 {
                     byte[] blob = File.ReadAllBytes(binPath);
@@ -4269,16 +4434,36 @@ namespace NullHUD
                         if (hrLoad >= 0)
                         {
                             pawnHandle = h;
-                            ulong[] inMsr = { 0xC0010299UL };
                             ulong[] outMsr = new ulong[1];
                             IntPtr retSz;
-                            int hrUnit = pawnio_execute(pawnHandle, "ioctl_read_msr", inMsr, (IntPtr)1, outMsr, (IntPtr)1, out retSz);
-                            if (hrUnit >= 0)
+                            if (isIntelCpu)
                             {
-                                int esu = (int)((outMsr[0] >> 8) & 0x1FUL);
-                                energyUnitJoules = Math.Pow(0.5, esu);
+                                // MSR_TEMPERATURE_TARGET (0x1A2) -> TjMax
+                                if (pawnio_execute(pawnHandle, "ioctl_read_msr", new ulong[] { 0x1A2UL }, (IntPtr)1, outMsr, (IntPtr)1, out retSz) >= 0)
+                                {
+                                    int tj = (int)((outMsr[0] >> 16) & 0xFFUL);
+                                    if (tj >= 70 && tj <= 125) intelTjMax = tj;
+                                }
+                                // MSR_RAPL_POWER_UNIT (0x606) -> Energy Status Units
+                                int hrUnit = pawnio_execute(pawnHandle, "ioctl_read_msr", new ulong[] { 0x606UL }, (IntPtr)1, outMsr, (IntPtr)1, out retSz);
+                                if (hrUnit >= 0)
+                                {
+                                    int esu = (int)((outMsr[0] >> 8) & 0x1FUL);
+                                    energyUnitJoules = Math.Pow(0.5, esu);
+                                }
+                                PawnStatus = string.Format("OK Intel (TjMax={0}C, unitHr=0x{1:X8})", intelTjMax, hrUnit);
                             }
-                            PawnStatus = string.Format("OK (unitHr=0x{0:X8})", hrUnit);
+                            else
+                            {
+                                ulong[] inMsr = { 0xC0010299UL };
+                                int hrUnit = pawnio_execute(pawnHandle, "ioctl_read_msr", inMsr, (IntPtr)1, outMsr, (IntPtr)1, out retSz);
+                                if (hrUnit >= 0)
+                                {
+                                    int esu = (int)((outMsr[0] >> 8) & 0x1FUL);
+                                    energyUnitJoules = Math.Pow(0.5, esu);
+                                }
+                                PawnStatus = string.Format("OK (unitHr=0x{0:X8})", hrUnit);
+                            }
                         }
                         else
                         {
@@ -4293,7 +4478,7 @@ namespace NullHUD
                 }
                 else
                 {
-                    PawnStatus = "AMDFamily17.bin not found";
+                    PawnStatus = modFile + " not found";
                 }
             }
             catch (Exception ex) { pawnHandle = IntPtr.Zero; PawnStatus = "ERR: " + ex.Message; }
@@ -4335,71 +4520,120 @@ namespace NullHUD
 
             CpuGhz = ReadRealCpuGhz();
 
-            // 1b. AMD Ryzen CPU Temp & Power via PawnIO
+            // 1b. Intel Core / AMD Ryzen CPU Temp & Power via PawnIO
             if (pawnHandle != IntPtr.Zero)
             {
                 try
                 {
-                    IntPtr mtx = CreateMutexW(IntPtr.Zero, false, "Global\\Access_PCI");
-                    bool ownsMutex = false;
-                    if (mtx != IntPtr.Zero)
+                    if (isIntelCpu)
                     {
-                        uint wr = WaitForSingleObject(mtx, 200);
-                        ownsMutex = (wr == 0u || wr == 0x80u);
-                    }
-                    try
-                    {
-                        ulong[] inSmn = { 0x59800UL };
-                        ulong[] outSmn = new ulong[1];
+                        ulong[] outMsr = new ulong[1];
                         IntPtr retSz;
-                        int hrSmn = pawnio_execute(pawnHandle, "ioctl_read_smn", inSmn, (IntPtr)1, outSmn, (IntPtr)1, out retSz);
-                        if (hrSmn >= 0)
+                        // IA32_PACKAGE_THERM_STATUS (0x1B1), fallback IA32_THERM_STATUS (0x19C)
+                        int hrT = pawnio_execute(pawnHandle, "ioctl_read_msr", new ulong[] { 0x1B1UL }, (IntPtr)1, outMsr, (IntPtr)1, out retSz);
+                        if (hrT < 0 || ((outMsr[0] >> 16) & 0x7FUL) == 0)
+                            hrT = pawnio_execute(pawnHandle, "ioctl_read_msr", new ulong[] { 0x19CUL }, (IntPtr)1, outMsr, (IntPtr)1, out retSz);
+                        if (hrT >= 0)
                         {
-                            uint raw = (uint)outSmn[0];
-                            bool rangeSel = (raw & 0x00080000u) != 0;
-                            bool tjSel = (raw & 0x00030000u) == 0x00030000u;
-                            int milliC = (int)(raw >> 21) * 125;
-                            if (rangeSel || tjSel) milliC -= 49000;
-                            float tc = milliC / 1000f;
+                            int dist = (int)((outMsr[0] >> 16) & 0x7FUL);
+                            float tc = intelTjMax - dist;
                             if (tc > 0f && tc < 130f) CpuTemp = tc;
-                            PawnStatus = string.Format("OK (Temp={0:0.0}C)", CpuTemp);
+                            PawnStatus = string.Format("OK Intel (Temp={0:0.0}C)", CpuTemp);
                         }
                         else
                         {
-                            PawnStatus = string.Format("smn err 0x{0:X8}", hrSmn);
+                            PawnStatus = string.Format("intel msr err 0x{0:X8}", hrT);
                         }
-                    }
-                    finally
-                    {
-                        if (ownsMutex) ReleaseMutex(mtx);
-                        if (mtx != IntPtr.Zero) CloseHandle(mtx);
-                    }
 
-                    if (energyUnitJoules > 0)
-                    {
-                        ulong[] inMsr = { 0xC001029BUL };
-                        ulong[] outMsr = new ulong[1];
-                        IntPtr retSz;
-                        if (pawnio_execute(pawnHandle, "ioctl_read_msr", inMsr, (IntPtr)1, outMsr, (IntPtr)1, out retSz) >= 0)
+                        if (energyUnitJoules > 0)
                         {
-                            uint curEnergy = (uint)(outMsr[0] & 0xFFFFFFFFUL);
-                            DateTime now = DateTime.UtcNow;
-                            if (lastCpuEnergyTime != DateTime.MinValue)
+                            if (pawnio_execute(pawnHandle, "ioctl_read_msr", new ulong[] { 0x611UL }, (IntPtr)1, outMsr, (IntPtr)1, out retSz) >= 0)
                             {
-                                double dt = (now - lastCpuEnergyTime).TotalSeconds;
-                                if (dt >= 0.15)
+                                uint curEnergy = (uint)(outMsr[0] & 0xFFFFFFFFUL);
+                                DateTime now = DateTime.UtcNow;
+                                if (lastCpuEnergyTime != DateTime.MinValue)
                                 {
-                                    uint delta = unchecked(curEnergy - lastCpuEnergy);
-                                    double watts = (delta * energyUnitJoules) / dt;
-                                    if (watts >= 0 && watts < 300) CpuPower = (float)watts;
+                                    double dt = (now - lastCpuEnergyTime).TotalSeconds;
+                                    if (dt >= 0.15)
+                                    {
+                                        uint delta = unchecked(curEnergy - lastCpuEnergy);
+                                        double watts = (delta * energyUnitJoules) / dt;
+                                        if (watts >= 0 && watts < 420) CpuPower = (float)watts;
+                                        lastCpuEnergy = curEnergy;
+                                        lastCpuEnergyTime = now;
+                                    }
+                                }
+                                else
+                                {
                                     lastCpuEnergy = curEnergy;
                                     lastCpuEnergyTime = now;
                                 }
                             }
+                        }
+                    }
+                    else
+                    {
+                        IntPtr mtx = CreateMutexW(IntPtr.Zero, false, "Global\\Access_PCI");
+                        bool ownsMutex = false;
+                        if (mtx != IntPtr.Zero)
+                        {
+                            uint wr = WaitForSingleObject(mtx, 200);
+                            ownsMutex = (wr == 0u || wr == 0x80u);
+                        }
+                        try
+                        {
+                            ulong[] inSmn = { 0x59800UL };
+                            ulong[] outSmn = new ulong[1];
+                            IntPtr retSz;
+                            int hrSmn = pawnio_execute(pawnHandle, "ioctl_read_smn", inSmn, (IntPtr)1, outSmn, (IntPtr)1, out retSz);
+                            if (hrSmn >= 0)
+                            {
+                                uint raw = (uint)outSmn[0];
+                                bool rangeSel = (raw & 0x00080000u) != 0;
+                                bool tjSel = (raw & 0x00030000u) == 0x00030000u;
+                                int milliC = (int)(raw >> 21) * 125;
+                                if (rangeSel || tjSel) milliC -= 49000;
+                                float tc = milliC / 1000f;
+                                if (tc > 0f && tc < 130f) CpuTemp = tc;
+                                PawnStatus = string.Format("OK (Temp={0:0.0}C)", CpuTemp);
+                            }
                             else
                             {
-                                lastCpuEnergy = curEnergy;
-                                lastCpuEnergyTime = now;
+                                PawnStatus = string.Format("smn err 0x{0:X8}", hrSmn);
+                            }
+                        }
+                        finally
+                        {
+                            if (ownsMutex) ReleaseMutex(mtx);
+                            if (mtx != IntPtr.Zero) CloseHandle(mtx);
+                        }
+
+                        if (energyUnitJoules > 0)
+                        {
+                            ulong[] inMsr = { 0xC001029BUL };
+                            ulong[] outMsr = new ulong[1];
+                            IntPtr retSz;
+                            if (pawnio_execute(pawnHandle, "ioctl_read_msr", inMsr, (IntPtr)1, outMsr, (IntPtr)1, out retSz) >= 0)
+                            {
+                                uint curEnergy = (uint)(outMsr[0] & 0xFFFFFFFFUL);
+                                DateTime now = DateTime.UtcNow;
+                                if (lastCpuEnergyTime != DateTime.MinValue)
+                                {
+                                    double dt = (now - lastCpuEnergyTime).TotalSeconds;
+                                    if (dt >= 0.15)
+                                    {
+                                        uint delta = unchecked(curEnergy - lastCpuEnergy);
+                                        double watts = (delta * energyUnitJoules) / dt;
+                                        if (watts >= 0 && watts < 300) CpuPower = (float)watts;
+                                        lastCpuEnergy = curEnergy;
+                                        lastCpuEnergyTime = now;
+                                    }
+                                }
+                                else
+                                {
+                                    lastCpuEnergy = curEnergy;
+                                    lastCpuEnergyTime = now;
+                                }
                             }
                         }
                     }
@@ -4537,9 +4771,10 @@ namespace NullHUD
                 {
                     using (Process gp = Process.GetProcessById(activeGamePid))
                     {
-                        bool stillOpen = !gp.HasExited;
-                        // Release tray-only launcher processes like Roblox --launch-to-tray (no window)
-                        if (stillOpen && string.Equals(gp.ProcessName, "RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase))
+                        bool stillOpen = !gp.HasExited && !IsLauncherOrHelperName(gp.ProcessName);
+                        // Release tray-only or background helper processes with no window
+                        if (stillOpen && (string.Equals(gp.ProcessName, "RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase)
+                            || !KnownGameProcesses.Contains(gp.ProcessName ?? "")))
                         {
                             stillOpen = gp.MainWindowHandle != IntPtr.Zero;
                         }
@@ -4617,6 +4852,11 @@ namespace NullHUD
                 return true;
             if (lowPath.Contains(@"\windowsapps\") && !lowPath.Contains(@"\xboxgames\"))
                 return true;
+            if (lowPath.Contains("browser") || lowPath.Contains(@"\mozilla firefox\") ||
+                lowPath.Contains(@"\google\chrome\") || lowPath.Contains(@"\bravesoftware\") ||
+                lowPath.Contains(@"\microsoft\edge\") || lowPath.Contains(@"\opera\") ||
+                lowPath.Contains(@"\vivaldi\"))
+                return true;
             return false;
         }
 
@@ -4627,8 +4867,11 @@ namespace NullHUD
             return low.Contains("launcher") || low.Contains("updater") || low.Contains("crash") ||
                    low.Contains("anticheat") || low.Contains("battleye") || low.Contains("vanguard") ||
                    low.Contains("webview") || low.Contains("webhelper") || low.Contains("bootstrap") ||
-                   low.Contains("installer") || low.Contains("setup") || low.Contains("unins") ||
-                   low.Contains("redist") || low.Contains("cefprocess");
+                   low.Contains("install") || low.Contains("setup") || low.Contains("unins") ||
+                   low.Contains("redist") || low.Contains("cefprocess") || low.Contains("helper") ||
+                   low.Contains("patcher") || low.Contains("service") || low.Contains("daemon") ||
+                   low.Contains("agent") || low.Contains("overlay") || low.Contains("sguard") ||
+                   low.Contains("ace-") || low.Equals("kurogames");
         }
 
         bool CheckIfGameProcess(Process p, IntPtr hwnd)
@@ -4704,10 +4947,23 @@ namespace NullHUD
 
         void SetGameInfo(string procName, string winTitle)
         {
-            string cleanTitle = !string.IsNullOrEmpty(winTitle) ? winTitle : procName;
-            if (cleanTitle.Equals("RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase)) cleanTitle = "ROBLOX";
-            else if (cleanTitle.Equals("Client-Win64-Shipping", StringComparison.OrdinalIgnoreCase)) cleanTitle = "WUTHERING WAVES";
-            else if (cleanTitle.IndexOf("VALORANT", StringComparison.OrdinalIgnoreCase) >= 0) cleanTitle = "VALORANT";
+            string trimmedWin = (winTitle ?? "").Trim();
+            string cleanTitle = !string.IsNullOrEmpty(trimmedWin) ? trimmedWin : (procName ?? "");
+            if (procName.Equals("RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase) ||
+                cleanTitle.Equals("RobloxPlayerBeta", StringComparison.OrdinalIgnoreCase))
+            {
+                cleanTitle = "ROBLOX";
+            }
+            else if (procName.Equals("Client-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ||
+                     cleanTitle.Equals("Client-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ||
+                     cleanTitle.IndexOf("Wuthering", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                cleanTitle = "WUTHERING WAVES";
+            }
+            else if (cleanTitle.IndexOf("VALORANT", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                cleanTitle = "VALORANT";
+            }
             if (cleanTitle.Length > 24) cleanTitle = cleanTitle.Substring(0, 24).Trim();
             if (!string.IsNullOrEmpty(cleanTitle)) GameTitle = cleanTitle.ToUpperInvariant();
 
@@ -5061,124 +5317,11 @@ namespace NullHUD
 
         string lastTrackKey = "";
         string lastSourceApp = "";
+        bool lastTrackClassifiedMusic = false;
+        string lastConfirmedMusicBrowserApp = "";
+        DateTime lastConfirmedMusicBrowserUtc = DateTime.MinValue;
         ulong loadedThumbHash = 0;
         bool hasLoadedThumb = false;
-        string lastHdTrackKey = "";
-        readonly Dictionary<string, byte[]> hdArtCache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-        readonly object hdCacheLock = new object();
-
-        void TriggerHdCoverUpgrade(string title, string artist, string album)
-        {
-            if (string.IsNullOrWhiteSpace(title)) return;
-            string key = (title.Trim() + "|" + (artist ?? "").Trim()).ToLowerInvariant();
-            if (key == lastHdTrackKey) return;
-            lastHdTrackKey = key;
-
-            var t = new Thread(() => FetchHdCoverWorker(key, title.Trim(), (artist ?? "").Trim(), (album ?? "").Trim()))
-            {
-                IsBackground = true,
-                Name = "HdCoverFetcher"
-            };
-            t.Start();
-        }
-
-        void FetchHdCoverWorker(string trackKey, string title, string artist, string album)
-        {
-            try
-            {
-                byte[] imgBytes = null;
-                lock (hdCacheLock)
-                {
-                    if (hdArtCache.TryGetValue(trackKey, out imgBytes))
-                    {
-                        if (imgBytes == null || imgBytes.Length == 0) return;
-                    }
-                }
-
-                if (imgBytes == null)
-                {
-                    try { ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072 | SecurityProtocolType.Tls; } catch { }
-                    string cleanArtist = artist;
-                    int comma = cleanArtist.IndexOf(',');
-                    if (comma > 2) cleanArtist = cleanArtist.Substring(0, comma).Trim();
-                    string[] queries = string.IsNullOrEmpty(cleanArtist)
-                        ? new[] { title }
-                        : new[] { cleanArtist + " " + title, title };
-
-                    string hdUrl = null;
-                    var js = new JavaScriptSerializer();
-                    for (int q = 0; q < queries.Length && hdUrl == null; q++)
-                    {
-                        string url = "https://itunes.apple.com/search?term=" + Uri.EscapeDataString(queries[q]) + "&media=music&entity=song&limit=3";
-                        var req = (HttpWebRequest)WebRequest.Create(url);
-                        req.Timeout = 4500;
-                        req.ReadWriteTimeout = 4500;
-                        req.UserAgent = "NullHUD/2.0";
-                        using (var resp = (HttpWebResponse)req.GetResponse())
-                        using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                        {
-                            var root = js.DeserializeObject(sr.ReadToEnd()) as Dictionary<string, object>;
-                            if (root != null && root.ContainsKey("results"))
-                            {
-                                var arr = root["results"] as object[];
-                                if (arr != null && arr.Length > 0)
-                                {
-                                    var first = arr[0] as Dictionary<string, object>;
-                                    if (first != null && first.ContainsKey("artworkUrl100") && first["artworkUrl100"] != null)
-                                    {
-                                        string u = first["artworkUrl100"].ToString();
-                                        if (!string.IsNullOrEmpty(u))
-                                            hdUrl = u.Replace("100x100bb", "600x600bb");
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(hdUrl))
-                    {
-                        var ireq = (HttpWebRequest)WebRequest.Create(hdUrl);
-                        ireq.Timeout = 5000;
-                        ireq.ReadWriteTimeout = 5000;
-                        ireq.UserAgent = "NullHUD/2.0";
-                        using (var iresp = (HttpWebResponse)ireq.GetResponse())
-                        using (var rs = iresp.GetResponseStream())
-                        using (var ms = new MemoryStream())
-                        {
-                            rs.CopyTo(ms);
-                            imgBytes = ms.ToArray();
-                        }
-                    }
-
-                    lock (hdCacheLock)
-                    {
-                        if (hdArtCache.Count >= 40) hdArtCache.Clear();
-                        hdArtCache[trackKey] = imgBytes ?? new byte[0];
-                    }
-                }
-
-                if (imgBytes == null || imgBytes.Length < 1024) return;
-                string curKey = ((Title ?? "").Trim() + "|" + (Artist ?? "").Trim()).ToLowerInvariant();
-                if (curKey != trackKey) return;
-
-                using (var ms = new MemoryStream(imgBytes))
-                using (var raw = new Bitmap(ms))
-                {
-                    var newCover = CreateCroppedSquareCover(raw, 480);
-                    var newBg = CreateBlurredCyanBackdrop(raw, 480, 480);
-                    lock (CoverLock)
-                    {
-                        if (CoverArt != null) CoverArt.Dispose();
-                        if (BlurredBg != null) BlurredBg.Dispose();
-                        CoverArt = newCover;
-                        BlurredBg = newBg;
-                    }
-                    MediaChangedWake = true;
-                    LastThumbError = "HD " + raw.Width + "x" + raw.Height;
-                }
-            }
-            catch { }
-        }
         int pendingThumbChecks = 0;
         DateTime nextThumbCheckUtc = DateTime.MinValue;
         volatile bool propsChangedSignal = false;
@@ -5231,6 +5374,18 @@ namespace NullHUD
             }
         }
 
+        static bool IsHexBrowserAppId(string app)
+        {
+            if (string.IsNullOrEmpty(app) || app.Length != 16) return false;
+            for (int i = 0; i < 16; i++)
+            {
+                char c = app[i];
+                bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+            return true;
+        }
+
         static bool HasOpenBrowserWindowTitle(string keyword)
         {
             try
@@ -5240,7 +5395,7 @@ namespace NullHUD
                     try
                     {
                         string pn = (p.ProcessName ?? "").ToLowerInvariant();
-                        if (pn == "brave" || pn == "chrome" || pn == "msedge" || pn == "firefox" || pn == "opera" || pn == "vivaldi")
+                        if (pn == "brave" || pn == "chrome" || pn == "msedge" || pn == "firefox" || pn == "opera" || pn == "vivaldi" || pn == "zen")
                         {
                             string wt = p.MainWindowTitle ?? "";
                             if (wt.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0) return true;
@@ -5254,7 +5409,7 @@ namespace NullHUD
             return false;
         }
 
-        static bool ClassifyIsMusicSource(string appId, string title, string artist, string album, Windows.Media.MediaPlaybackType? playbackType)
+        static bool ClassifyIsMusicSource(string appId, string title, string artist, string album, Windows.Media.MediaPlaybackType? playbackType, TimeSpan duration, bool recentMusicBrowser)
         {
             string app = (appId ?? "").ToLowerInvariant();
             string t = (title ?? "").ToLowerInvariant();
@@ -5286,52 +5441,41 @@ namespace NullHUD
                 if (app.Contains(videoApps[i]))
                     return playbackType.HasValue && playbackType.Value == Windows.Media.MediaPlaybackType.Music;
 
-            // 4. Web browsers (Chrome / Edge / Brave / Firefox / Opera / Vivaldi)
+            // 4. Web browsers (Chrome / Edge / Brave / Firefox / Opera / Vivaldi / Zen + 16-char Gecko hex AppIds)
             bool isBrowser = app.Contains("chrome") || app.Contains("msedge") || app.Contains("edge") ||
                              app.Contains("brave") || app.Contains("firefox") || app.Contains("opera") ||
-                             app.Contains("vivaldi") || app.Contains("arc");
+                             app.Contains("vivaldi") || app.Contains("arc") || app.Contains("zen") ||
+                             IsHexBrowserAppId(app);
             if (isBrowser)
             {
                 // YouTube Music, Spotify Web, Apple Music Web, SoundCloud, Bandcamp populate AlbumTitle
                 if (!string.IsNullOrWhiteSpace(album)) return true;
 
-                // Reject obvious non-music YouTube videos (gameplay, vlogs, tutorials, podcasts, etc.)
-                string[] nonMusicVideoHints = {
-                    "gameplay", "walkthrough", "playthrough", "tutorial", "how to ", "podcast",
-                    "vlog", "review", "unboxing", "reaction", "reacts to", "episode ", "ep.",
-                    "highlights", "trailer", "guide", "explained", "tier list", "interview",
-                    "challenge", "prank", "documentary", "stream", "full match", "patch notes"
-                };
-                for (int i = 0; i < nonMusicVideoHints.Length; i++)
-                    if (combined.Contains(nonMusicVideoHints[i])) return false;
+                // Reject non-YouTube social/video sites even if SMTC title doesn't mention the site name
+                if (HasOpenBrowserWindowTitle("TikTok") ||
+                    HasOpenBrowserWindowTitle("Facebook") ||
+                    HasOpenBrowserWindowTitle("Instagram") ||
+                    HasOpenBrowserWindowTitle("Twitch") ||
+                    HasOpenBrowserWindowTitle("Netflix") ||
+                    HasOpenBrowserWindowTitle("Crunchyroll") ||
+                    HasOpenBrowserWindowTitle("Reddit") ||
+                    HasOpenBrowserWindowTitle("Bilibili") ||
+                    HasOpenBrowserWindowTitle(" / X"))
+                    return false;
 
-                // Video-backed songs on YouTube Music or music videos on regular YouTube:
-                // Pattern "Artist - Song Title"
-                if (!string.IsNullOrWhiteSpace(a) && a.Length >= 2 &&
-                    (t.StartsWith(a + " - ") || t.StartsWith(a + " – ") || t.StartsWith(a + " — ") || t.StartsWith(a + " | ")))
+                // YouTube & YouTube Music exception: allow any YouTube video/music into Music Mode
+                if (HasOpenBrowserWindowTitle("YouTube"))
                     return true;
 
-                string[] musicHints = {
-                    " - topic", "vevo", "official music video", "official video", "music video",
-                    "official audio", "official lyric", "official mv", "official m/v",
-                    "(mv)", "[mv]", " mv", "m/v", "(audio)", "[audio]", "(lyrics)", "[lyrics]",
-                    "lyric video", "soundtrack", " ost", "ost ", "feat.", "ft.", "prod.",
-                    "acoustic", "remix", "cover", "instrumental", "karaoke", "visualizer",
-                    "lofi", "lo-fi", "slowed", "reverb", "sped up", "nightcore", "unplugged",
-                    "live session", "mashup", "freestyle", "cypher", "bgm", "amv",
-                    "music.youtube", "spotify", "soundcloud"
-                };
-                for (int i = 0; i < musicHints.Length; i++)
-                    if (combined.Contains(musicHints[i])) return true;
-
-                // If the user has YouTube Music open in their browser and it isn't a non-music video
-                if (HasOpenBrowserWindowTitle("YouTube Music")) return true;
+                // Background YouTube / YouTube Music continuation (when switched to another tab):
+                // YouTube always sets Artist to the channel name; keep it in Music Mode
+                if (recentMusicBrowser || !string.IsNullOrWhiteSpace(artist))
+                    return true;
 
                 return false;
             }
 
-            // 5. Any other app: allow if it declares Music or provides Album metadata
-            if (playbackType.HasValue && playbackType.Value == Windows.Media.MediaPlaybackType.Music) return true;
+            // 5. Any other app: allow only if it provides Album metadata (don't trust bare PlaybackType.Music from unknown apps)
             if (!string.IsNullOrWhiteSpace(album)) return true;
             return false;
         }
@@ -5382,13 +5526,14 @@ namespace NullHUD
                     try { appId = session.SourceAppUserModelId ?? ""; } catch { }
                     Windows.Media.MediaPlaybackType? pbType = null;
                     try { if (info != null) pbType = info.PlaybackType; } catch { }
-                    IsMusicSource = !string.IsNullOrEmpty(Title) && ClassifyIsMusicSource(appId, Title, Artist, Album, pbType);
 
                     if (string.IsNullOrEmpty(Title))
                     {
+                        IsMusicSource = false;
                         if (!string.IsNullOrEmpty(lastTrackKey))
                         {
                             lastTrackKey = "";
+                            lastTrackClassifiedMusic = false;
                             ClearCover();
                         }
                         return;
@@ -5397,6 +5542,16 @@ namespace NullHUD
                     string key = Title + "|" + Artist + "|" + Album + "|" + appId;
                     if (key != lastTrackKey || appId != lastSourceApp)
                     {
+                        bool recentMusicBrowser = !string.IsNullOrEmpty(appId) &&
+                            string.Equals(appId, lastConfirmedMusicBrowserApp, StringComparison.OrdinalIgnoreCase) &&
+                            (DateTime.UtcNow - lastConfirmedMusicBrowserUtc).TotalMinutes <= 30.0;
+                        bool isMus = ClassifyIsMusicSource(appId, Title, Artist, Album, pbType, Duration, recentMusicBrowser);
+                        lastTrackClassifiedMusic = isMus;
+                        if (isMus && !string.IsNullOrEmpty(appId))
+                        {
+                            lastConfirmedMusicBrowserApp = appId;
+                            lastConfirmedMusicBrowserUtc = DateTime.UtcNow;
+                        }
                         lastTrackKey = key;
                         lastSourceApp = appId;
                         pendingThumbChecks = 10; // re-check over ~5s in case player updates art after title
@@ -5404,12 +5559,27 @@ namespace NullHUD
                         propsChangedSignal = false;
                         MediaChangedWake = true;
                     }
-                    else if (propsChangedSignal)
+                    else
                     {
-                        propsChangedSignal = false;
-                        if (pendingThumbChecks < 4) pendingThumbChecks = 4;
-                        nextThumbCheckUtc = DateTime.UtcNow;
+                        // Keep sticky true if already confirmed music (e.g. user switched browser tabs!),
+                        // or re-check if previously false and user switched back to YouTube Music tab
+                        if (!lastTrackClassifiedMusic && ClassifyIsMusicSource(appId, Title, Artist, Album, pbType, Duration, false))
+                        {
+                            lastTrackClassifiedMusic = true;
+                            if (!string.IsNullOrEmpty(appId))
+                            {
+                                lastConfirmedMusicBrowserApp = appId;
+                                lastConfirmedMusicBrowserUtc = DateTime.UtcNow;
+                            }
+                        }
+                        if (propsChangedSignal)
+                        {
+                            propsChangedSignal = false;
+                            if (pendingThumbChecks < 4) pendingThumbChecks = 4;
+                            nextThumbCheckUtc = DateTime.UtcNow;
+                        }
                     }
+                    IsMusicSource = lastTrackClassifiedMusic;
 
                     if (pendingThumbChecks > 0 && DateTime.UtcNow >= nextThumbCheckUtc)
                     {
@@ -5499,8 +5669,6 @@ namespace NullHUD
                             }
                             MediaChangedWake = true;
                             LastThumbError = "OK (" + raw.Width + "x" + raw.Height + ")";
-                            if (raw.Width < 360 || raw.Height < 360)
-                                TriggerHdCoverUpgrade(Title, Artist, Album);
                         }
                     }
                 }
@@ -6117,20 +6285,23 @@ namespace NullHUD
             }
         }
 
-        static readonly SlotState[] Slots = { new SlotState(), new SlotState() };
+        static readonly SlotState[] Slots = { new SlotState(), new SlotState(), new SlotState() };
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
-        static int GetSlotIndex(Config cfg, bool isWide)
+        static int GetSlotIndex(Config cfg, bool isWide, bool isMusicMode)
         {
+            if (isMusicMode && cfg != null && !string.IsNullOrWhiteSpace(cfg.MusicWallpaper) &&
+                !cfg.MusicWallpaper.Equals("same", StringComparison.OrdinalIgnoreCase))
+                return 2;
             if (cfg == null || !cfg.IsSplitMode) return 0;
             if (isWide) return 0;
             if (string.Equals(cfg.TrofeoWallpaper, cfg.LovingWallpaper, StringComparison.OrdinalIgnoreCase)) return 0;
             return 1;
         }
 
-        public static bool IsBrightBackgroundFor(Config cfg, bool isWide)
+        public static bool IsBrightBackgroundFor(Config cfg, bool isWide, bool isMusicMode = false)
         {
-            return Slots[GetSlotIndex(cfg, isWide)].LastBrightState;
+            return Slots[GetSlotIndex(cfg, isWide, isMusicMode)].LastBrightState;
         }
 
         static void UpdateLuminanceFromBitmap(SlotState slot, Bitmap src, int sx, int sy, int sw, int sh, float alpha)
@@ -6363,11 +6534,11 @@ namespace NullHUD
             }
         }
 
-        public static bool Render(Graphics g, int w, int h, Config cfg, Color cyan, Color iceWhite, float modeScale, bool isWide)
+        public static bool Render(Graphics g, int w, int h, Config cfg, Color cyan, Color iceWhite, float modeScale, bool isWide, bool isMusicMode = false)
         {
-            int slotIdx = GetSlotIndex(cfg, isWide);
+            int slotIdx = GetSlotIndex(cfg, isWide, isMusicMode);
             SlotState slot = Slots[slotIdx];
-            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide) : "matrix";
+            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide, isMusicMode) : "matrix";
             int effOp = cfg != null ? cfg.GetEffectiveOpacity(isWide) : 75;
             string spec = !string.IsNullOrWhiteSpace(effWp) ? effWp.Trim() : "matrix";
             string low = spec.ToLowerInvariant();
@@ -7122,12 +7293,13 @@ namespace NullHUD
         [ThreadStatic] static bool activeBrightBg;
         [ThreadStatic] static bool activeHasCustomWp;
         [ThreadStatic] static bool skipBackgroundDraw;
+        [ThreadStatic] static bool activeIsMusicMode;
         [ThreadStatic] static Bitmap cachedUiLayer;
 
         static float ComputeUiOverlayAlpha(Config cfg, bool isWide)
         {
             if (cfg == null) return 1.0f;
-            string effWp = cfg.GetEffectiveWallpaper(isWide);
+            string effWp = cfg.GetEffectiveWallpaper(isWide, activeIsMusicMode);
             string wp = !string.IsNullOrWhiteSpace(effWp) ? effWp.Trim().ToLowerInvariant() : "matrix";
             if (wp == "matrix" || wp == "none") return 1.0f;
             int effOp = cfg.GetEffectiveOpacity(isWide);
@@ -7154,11 +7326,11 @@ namespace NullHUD
         static Color ResolveAdaptiveAccent(Config cfg, bool isWide)
         {
             Color baseCol = cfg != null ? cfg.ThemeColor : Color.FromArgb(0, 255, 255);
-            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide) : "matrix";
+            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide, activeIsMusicMode) : "matrix";
             string wp = !string.IsNullOrWhiteSpace(effWp) ? effWp.Trim().ToLowerInvariant() : "matrix";
             bool custom = wp != "matrix" && wp != "none" && wp != "cybergrid" && wp != "starfield" && wp != "aurora";
             activeHasCustomWp = custom;
-            activeBrightBg = custom && LiveWallpaperEngine.IsBrightBackgroundFor(cfg, isWide);
+            activeBrightBg = custom && LiveWallpaperEngine.IsBrightBackgroundFor(cfg, isWide, activeIsMusicMode);
             if (!activeBrightBg) return baseCol;
             return Color.FromArgb(
                 Math.Max(0, Math.Min(255, (int)(baseCol.R * 0.38f))),
@@ -7169,7 +7341,7 @@ namespace NullHUD
         static void RenderBackground(Graphics g, int w, int h, Config cfg, Color cyan, float matrixIntensity, bool isWide)
         {
             if (skipBackgroundDraw) return;
-            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide) : "matrix";
+            string effWp = cfg != null ? cfg.GetEffectiveWallpaper(isWide, activeIsMusicMode) : "matrix";
             int effOp = cfg != null ? cfg.GetEffectiveOpacity(isWide) : 75;
             string wp = !string.IsNullOrWhiteSpace(effWp) ? effWp.Trim().ToLowerInvariant() : "matrix";
             bool isRichWallpaper = wp != "matrix" && wp != "none";
@@ -7183,7 +7355,7 @@ namespace NullHUD
                 activeCardAlphaScale = 1.0f;
             }
 
-            if (!LiveWallpaperEngine.Render(g, w, h, cfg, cyan, DarkIceWhite, matrixIntensity, isWide))
+            if (!LiveWallpaperEngine.Render(g, w, h, cfg, cyan, DarkIceWhite, matrixIntensity, isWide, activeIsMusicMode))
             {
                 activeCardAlphaScale = 1.0f;
                 activeBrightBg = false;
@@ -7463,6 +7635,7 @@ namespace NullHUD
                 g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+                activeIsMusicMode = (mode == ScreenMode.Music);
                 Color accent = ResolveAdaptiveAccent(cfg, false);
                 float uiAlpha = (mode == ScreenMode.PureWallpaper) ? 1.0f : ComputeUiOverlayAlpha(cfg, false);
                 if (uiAlpha < 0.99f)
@@ -7521,6 +7694,7 @@ namespace NullHUD
                 g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+                activeIsMusicMode = (mode == ScreenMode.Music);
                 Color accent = ResolveAdaptiveAccent(cfg, true);
                 float uiAlpha = (mode == ScreenMode.PureWallpaper) ? 1.0f : ComputeUiOverlayAlpha(cfg, true);
                 if (uiAlpha < 0.99f)
@@ -7943,7 +8117,7 @@ namespace NullHUD
             Color trackBg = Color.FromArgb(16, 48, 60);
             ClearCanvas(g);
 
-            bool customWp = cfg != null && !string.Equals(cfg.Wallpaper, "matrix", StringComparison.OrdinalIgnoreCase);
+            bool customWp = cfg != null && !string.Equals(cfg.GetEffectiveWallpaper(true, true), "matrix", StringComparison.OrdinalIgnoreCase);
             if (!customWp)
             {
                 lock (media.CoverLock)
@@ -8112,7 +8286,10 @@ namespace NullHUD
             DrawHudCard(g, heroCard, 14, cyan, 175);
 
             string title = string.IsNullOrEmpty(sensors.GameTitle) ? "ACTIVE GAME" : sensors.GameTitle;
-            DrawSmoothText(g, "\u25cf  " + Truncate(title, 22), GetFont("Bahnschrift SemiBold", 36f), cyan, heroCard.X + 22, heroCard.Y + 12);
+            if (TextScriptHelper.HasNonLatinScript(title))
+                DrawWideMusicText(g, "\u25cf  " + Truncate(title, 22), 36f, FontStyle.Bold, cyan, heroCard.X + 22, heroCard.Y + 10, heroCard.Width - 220);
+            else
+                DrawSmoothText(g, "\u25cf  " + Truncate(title, 22), GetFont("Bahnschrift SemiBold", 36f), cyan, heroCard.X + 22, heroCard.Y + 12);
             TimeSpan elapsed = DateTime.UtcNow - sensors.GameStartTime;
             if (elapsed.TotalSeconds < 0) elapsed = TimeSpan.Zero;
             string dur = string.Format("{0:00}:{1:00}:{2:00}", (int)elapsed.TotalHours, elapsed.Minutes, elapsed.Seconds);
@@ -8334,7 +8511,7 @@ namespace NullHUD
 
             ClearCanvas(g);
 
-            bool customWp = cfg != null && !string.Equals(cfg.Wallpaper, "matrix", StringComparison.OrdinalIgnoreCase);
+            bool customWp = cfg != null && !string.Equals(cfg.GetEffectiveWallpaper(true, true), "matrix", StringComparison.OrdinalIgnoreCase);
             if (!customWp)
             {
                 // Softly tint blurred album art beneath the bright Matrix rain
@@ -8734,6 +8911,7 @@ namespace NullHUD
         readonly object gate = new object();
         readonly Dictionary<int, List<long>> dxgiFrames = new Dictionary<int, List<long>>();
         readonly Dictionary<int, List<long>> dxgFrames = new Dictionary<int, List<long>>();
+        readonly Dictionary<int, List<long>> dxgHistFrames = new Dictionary<int, List<long>>();
         EventRecordCallbackDelegate callbackPin;
         ulong sessionHandle;
         ulong traceHandle = INVALID_PROCESSTRACE_HANDLE;
@@ -8743,6 +8921,7 @@ namespace NullHUD
         volatile bool disposed;
         long totalEvents;
         public long EventCount { get { return Interlocked.Read(ref totalEvents); } }
+        public volatile string LastDebug = "";
 
         static IntPtr AllocTraceProperties()
         {
@@ -8752,9 +8931,9 @@ namespace NullHUD
             Marshal.WriteInt32(p, 0x00, totalSize);                              // Wnode.BufferSize
             Marshal.WriteInt32(p, 0x28, 1);                                      // Wnode.ClientContext = QPC
             Marshal.WriteInt32(p, 0x2C, unchecked((int)WNODE_FLAG_TRACED_GUID)); // Wnode.Flags
-            Marshal.WriteInt32(p, 0x30, 16);                                     // BufferSize (KB)
-            Marshal.WriteInt32(p, 0x34, 4);                                      // MinimumBuffers
-            Marshal.WriteInt32(p, 0x38, 32);                                     // MaximumBuffers
+            Marshal.WriteInt32(p, 0x30, 64);                                     // BufferSize (KB) - headroom for >120-500 FPS
+            Marshal.WriteInt32(p, 0x34, 8);                                      // MinimumBuffers
+            Marshal.WriteInt32(p, 0x38, 64);                                     // MaximumBuffers
             Marshal.WriteInt32(p, 0x40, unchecked((int)EVENT_TRACE_REAL_TIME_MODE));
             Marshal.WriteInt32(p, 0x44, 1);                                      // FlushTimer = 1 sec
             Marshal.WriteInt32(p, 0x74, 120);                                    // LoggerNameOffset (x64 sizeof = 120)
@@ -8788,8 +8967,10 @@ namespace NullHUD
 
             Guid gDxgi = ProviderDxgi;
             Guid gD3d9 = ProviderD3d9;
+            Guid gDxgk = ProviderDxgKrnl;
             uint e1 = EnableTraceEx2(sessionHandle, ref gDxgi, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, ulong.MaxValue, 0, 0, IntPtr.Zero);
             uint e2 = EnableTraceEx2(sessionHandle, ref gD3d9, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, ulong.MaxValue, 0, 0, IntPtr.Zero);
+            uint e3 = EnableTraceEx2(sessionHandle, ref gDxgk, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x41UL, 0, 0, IntPtr.Zero);
 
             // Build x64 EVENT_TRACE_LOGFILEW (448 bytes, EventRecordCallback at offset 0x1A8)
             callbackPin = OnEventRecord;
@@ -8813,7 +8994,7 @@ namespace NullHUD
             traceThread.Name = "NullHUD_ETW_FPS";
             traceThread.Start();
 
-            return string.Format("OK (dxgi={0},d3d9={1})", e1, e2);
+            return string.Format("OK (dxgi={0},d3d9={1},dxgk={2})", e1, e2, e3);
         }
 
         void RunTraceLoop()
@@ -8837,7 +9018,8 @@ namespace NullHUD
                 bool isDxgi = (provData1 == 0xCA11C036u && (eventId == 42 || eventId == 55))
                            || (provData1 == 0x783ACA0Au && eventId == 1);
                 bool isDxgk = (provData1 == 0x802EC45Au && eventId == 184);
-                if (!isDxgi && !isDxgk) return;
+                bool isDxgHist = (provData1 == 0x802EC45Au && eventId == 171);
+                if (!isDxgi && !isDxgk && !isDxgHist) return;
 
                 int pid = Marshal.ReadInt32(rec, 0x0C);
                 if (pid <= 4) return;
@@ -8846,11 +9028,11 @@ namespace NullHUD
 
                 bool isFileTime = ts > 100000000000000000L;
                 long tickFreq = isFileTime ? 10000000L : Stopwatch.Frequency;
-                long cutoff = ts - (tickFreq * 3L) / 2L;
+                long cutoff = ts - (tickFreq * 5L) / 2L;
                 lock (gate)
                 {
                     totalEvents++;
-                    var dict = isDxgi ? dxgiFrames : dxgFrames;
+                    var dict = isDxgi ? dxgiFrames : (isDxgk ? dxgFrames : dxgHistFrames);
                     List<long> list;
                     if (!dict.TryGetValue(pid, out list))
                     {
@@ -8859,7 +9041,7 @@ namespace NullHUD
                         dict[pid] = list;
                     }
                     list.Add(ts);
-                    if (list.Count > 1024 && (list.Count & 63) == 0)
+                    if (list.Count > 2048 && (list.Count & 63) == 0)
                     {
                         int drop = 0;
                         while (drop < list.Count && list[drop] < cutoff) drop++;
@@ -8890,7 +9072,7 @@ namespace NullHUD
             long freq = isFileTime ? 10000000L : Stopwatch.Frequency;
             long nowTs = isFileTime ? DateTime.UtcNow.ToFileTimeUtc() : Stopwatch.GetTimestamp();
 
-            long staleCutoff = nowTs - (freq * 15L) / 10L; // allow 1.5s for 1s ETW FlushTimer
+            long staleCutoff = nowTs - (freq * 25L) / 10L; // allow 2.5s for 1s ETW FlushTimer + jitter
             if (lastTs < staleCutoff) return 0f;
 
             long winStart = lastTs - freq; // 1.0s window ending at latest present
@@ -8912,23 +9094,26 @@ namespace NullHUD
             {
                 if (targetPid > 0)
                 {
+                    float dxgiFps = 0f, dxgFps = 0f, histFps = 0f;
                     List<long> l;
-                    if (dxgiFrames.TryGetValue(targetPid, out l))
-                    {
-                        float f = ComputeWindowFps(l);
-                        if (f > 0f) return f;
-                    }
-                    if (dxgFrames.TryGetValue(targetPid, out l))
-                    {
-                        float f = ComputeWindowFps(l);
-                        if (f > 0f) return f;
-                    }
+                    if (dxgiFrames.TryGetValue(targetPid, out l)) dxgiFps = ComputeWindowFps(l);
+                    if (dxgFrames.TryGetValue(targetPid, out l)) dxgFps = ComputeWindowFps(l);
+                    if (dxgHistFrames.TryGetValue(targetPid, out l)) histFps = ComputeWindowFps(l);
+                    LastDebug = string.Format(CultureInfo.InvariantCulture, "pid={0} dxgi={1:0} dxg184={2:0} dxg171={3:0}", targetPid, dxgiFps, dxgFps, histFps);
+
+                    float best = dxgiFps;
+                    // Prefer DxgKrnl (184 or 171 PresentHistory) when DXGI is bypassed or DLSS Frame Gen outputs higher rate
+                    if (dxgFps > 0f && (best <= 0f || dxgFps > best * 1.45f)) best = dxgFps;
+                    if (histFps > 0f && (best <= 0f || histFps > best * 1.45f)) best = histFps;
+                    if (best > 0f) return best;
                 }
 
-                // Fallback: active non-system presenting game process (prefer DXGI/D3D9, then DxgKrnl)
-                float best = PickBestFromDict(dxgiFrames, isExcludedPid);
-                if (best > 0f) return best;
-                return PickBestFromDict(dxgFrames, isExcludedPid);
+                // Fallback: active non-system presenting game process (prefer DXGI/D3D9, then DxgKrnl 184, then DxgKrnl 171)
+                float fb = PickBestFromDict(dxgiFrames, isExcludedPid);
+                if (fb > 0f) return fb;
+                fb = PickBestFromDict(dxgFrames, isExcludedPid);
+                if (fb > 0f) return fb;
+                return PickBestFromDict(dxgHistFrames, isExcludedPid);
             }
         }
 
@@ -9042,6 +9227,15 @@ namespace NullHUD
             stateEvent.Set();
         }
 
+        static double fanSpeedSetting = 0.50;
+        static double cableSpeedSetting = 1.00;
+
+        public static void SetSpeeds(double fanSpeed, double cableSpeed)
+        {
+            fanSpeedSetting = Math.Max(0.10, Math.Min(2.00, fanSpeed));
+            cableSpeedSetting = Math.Max(0.25, Math.Min(2.50, cableSpeed));
+        }
+
         // CLI helper for instant manual test (--openrgb-off / --openrgb-on)
         public static void ExecuteSync(bool off, string activeProfile, string offProfile, Action<string> log)
         {
@@ -9123,22 +9317,23 @@ namespace NullHUD
                         if (logFn != null) logFn("OpenRgbPowerSync: RGB ON (Native Engine)");
                     }
 
+                    long frameStartMs = sw.ElapsedMilliseconds;
                     double tSec = sw.Elapsed.TotalSeconds;
 
-                    // 1. Render DeepRGB L8 V5 (Fans A1/A4/A5 + 4-Drop Constant-Speed PSU Cable A2/A3) at ~36 FPS
+                    // 1. Render DeepRGB L8 V5 (Fans A3-A5 + 4-Drop PSU Cable A1-A2) at deadline-paced 50 FPS
                     if (drgbIdx >= 0 && drgbLeds >= 267 && drgbBuf != null)
                     {
                         RenderDeepRgbFrame(drgbBuf, tSec);
                         SendPkt(stream, (uint)drgbIdx, 1050, drgbBuf);
                     }
 
-                    // 2. Render Corsair RAM sticks (Opposing Cyan/Green Visor) at ~18 FPS (every 2nd tick)
+                    // 2. Stagger Corsair RAM sticks (1 stick every 2nd tick -> ~12.5 FPS/stick) so SMBus never stutters the cable cover
                     if ((frameTick & 1) == 0 && ramList.Count > 0)
                     {
-                        for (int ri = 0; ri < ramList.Count; ri++)
+                        int ri = (frameTick >> 1) % ramList.Count;
+                        int nLeds = ramList[ri].LedCount;
+                        if (nLeds > 0)
                         {
-                            int nLeds = ramList[ri].LedCount;
-                            if (nLeds <= 0) continue;
                             byte[] rb = (nLeds == 10) ? ramBuf : AllocLedPacket(nLeds);
                             RenderRamVisorFrame(rb, nLeds, tSec, (ri & 1) == 1);
                             SendPkt(stream, ramList[ri].Idx, 1050, rb);
@@ -9146,7 +9341,8 @@ namespace NullHUD
                     }
 
                     frameTick++;
-                    stateEvent.WaitOne(27); // ~36 FPS
+                    int remainMs = 20 - (int)(sw.ElapsedMilliseconds - frameStartMs);
+                    if (remainMs > 0) stateEvent.WaitOne(remainMs); // Deadline-paced 50 FPS
                 }
                 catch (Exception ex)
                 {
@@ -9197,28 +9393,29 @@ namespace NullHUD
 
         static void RenderDeepRgbFrame(byte[] pkt, double tSec)
         {
-            // Fans: Channel A1 (0..8), Channel A4 (249..257), Channel A5 (258..266)
-            double fanProg = tSec * 0.35;
+            // PSU Cable Covers: Channel A1 (0..119) and Channel A2 (120..239)
+            // 4 distinct random drops per wave, constant fast speed, left (0) -> right (19)
+            RenderCableCover(pkt, 0, tSec, 0.0);
+            RenderCableCover(pkt, 120, tSec, 37.0); // independent wave seed for 2nd cable cover
+
+            // Fans: Channel A3 (240..248), Channel A4 (249..257), Channel A5 (258..266)
+            double fanProg = tSec * fanSpeedSetting;
             for (int i = 0; i < 9; i++)
             {
                 byte r, g, b;
                 SampleFanGradient((i / 9.0) + fanProg, out r, out g, out b);
-                SetLed(pkt, i, r, g, b);
+                SetLed(pkt, 240 + i, r, g, b);
                 SetLed(pkt, 249 + i, r, g, b);
                 SetLed(pkt, 258 + i, r, g, b);
             }
-
-            // PSU Cable Covers: Channel A2 (9..128) and Channel A3 (129..248)
-            // 4 distinct random drops per wave, constant fast speed, left (0) -> right (19)
-            RenderCableCover(pkt, 9, tSec, 0.0);
-            RenderCableCover(pkt, 129, tSec, 37.0); // independent wave seed for 2nd cable cover
         }
 
         static void RenderCableCover(byte[] pkt, int baseLed, double tSec, double seedOffset)
         {
-            const double waveRate = 1.25;
-            const double headSpeed = 1.45;
-            const double tailLen = 0.24;
+            double cs = cableSpeedSetting;
+            double waveRate = 1.55 * cs;
+            double headSpeed = 1.58 * Math.Sqrt(cs);
+            const double tailLen = 0.26;
             double t = tSec * waveRate;
             double wCur = Math.Floor(t);
 
@@ -9305,6 +9502,29 @@ namespace NullHUD
             tcp = null;
         }
 
+        static DateTime lastServiceStartAttempt = DateTime.MinValue;
+
+        static void TryStartOpenRgbService()
+        {
+            if ((DateTime.UtcNow - lastServiceStartAttempt).TotalSeconds < 15.0) return;
+            lastServiceStartAttempt = DateTime.UtcNow;
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "sc.exe",
+                    Arguments = "start OpenRGB",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(4000);
+                }
+            }
+            catch { }
+        }
+
         static bool ConnectAndDiscover(out TcpClient tcp, out NetworkStream stream, out List<CtrlInfo> ctrls,
             out int drgbIdx, out int drgbLeds, List<CtrlInfo> ramList)
         {
@@ -9314,7 +9534,7 @@ namespace NullHUD
             {
                 var c = new TcpClient();
                 IAsyncResult ar = c.BeginConnect(Host, Port, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(1000)) { c.Close(); return false; }
+                if (!ar.AsyncWaitHandle.WaitOne(1000)) { c.Close(); TryStartOpenRgbService(); return false; }
                 c.EndConnect(ar);
                 c.NoDelay = true;
                 var s = c.GetStream();
@@ -9343,8 +9563,18 @@ namespace NullHUD
                     ctrls.Add(info);
                     if (name.IndexOf("DeepRGB", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
+                        // Ensure A1=120, A2=120 (cable covers), A3=9, A4=9, A5=9 (fans)
+                        int[] desiredSizes = { 120, 120, 9, 9, 9 };
+                        for (int z = 0; z < desiredSizes.Length; z++)
+                        {
+                            byte[] rz = new byte[8];
+                            System.Buffer.BlockCopy(BitConverter.GetBytes(z), 0, rz, 0, 4);
+                            System.Buffer.BlockCopy(BitConverter.GetBytes(desiredSizes[z]), 0, rz, 4, 4);
+                            SendPkt(s, i, 1000, rz); // NET_PACKET_ID_RGBCONTROLLER_RESIZEZONE
+                        }
                         drgbIdx = (int)i;
-                        drgbLeds = nCols;
+                        drgbLeds = 267;
+                        info.LedCount = 267;
                     }
                     else if (name.IndexOf("Corsair", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
